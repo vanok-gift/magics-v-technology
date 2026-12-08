@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Magic vs Metal</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080b12;color:#eef2ff;font-family:system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;left:12px;top:10px;pointer-events:none;text-shadow:0 2px 4px #000}
+#money{font-size:20px;font-weight:800;color:#ffd86f}
+#wave{margin-top:4px;font-size:14px;color:#cdd7eb}
+#bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:8px}
+.skill{width:78px;height:78px;border:2px solid #687390;border-radius:14px;background:#151b29;color:white;font-weight:700;user-select:none;touch-action:none}
+.skill:active{transform:scale(.94)}
+.skill small{display:block;color:#8fdcff}
+.skill.cool{filter:grayscale(.8);opacity:.55}
+#select{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,#090d18,#171020)}
+.panel{width:min(900px,94vw);text-align:center}
+.factions{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.faction{border:2px solid #4b5470;border-radius:18px;padding:14px;background:#111827}
+.faction h2{margin:4px}
+.heroes{display:flex;justify-content:center;gap:10px;margin-top:10px}
+.hero{width:150px;padding:12px 6px;border:1px solid #4f5c78;border-radius:12px;background:#1b2334;cursor:pointer}
+.hero:hover,.hero.active{border-color:#7fe6ff;box-shadow:0 0 16px #5bdcff55}
+.hero b{display:block;margin-bottom:5px}.hero span{font-size:12px;color:#bbc6dc}
+#start{margin-top:16px;padding:12px 28px;border:0;border-radius:10px;background:#7ce3ff;color:#08111b;font-size:16px;font-weight:800}
+@media(max-width:600px){.hero{width:43%}.factions{grid-template-columns:1fr}.faction{padding:8px}.skill{width:66px;height:66px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="money">◆ 120</div><div id="wave">Волна 1</div></div>
+<div id="bar"></div>
+<div id="select">
+  <div class="panel">
+    <h1>Выберите расу и героя</h1>
+    <div class="factions">
+      <section class="faction"><h2>✦ Магия</h2>
+        <div class="heroes">
+          <button class="hero active" data-faction="magic" data-name="Искра" data-speed="210"><b>Искра</b><span>Скорость: 210</span></button>
+          <button class="hero" data-faction="magic" data-name="Архимаг" data-speed="175"><b>Архимаг</b><span>Скорость: 175</span></button>
+          <button class="hero" data-faction="magic" data-name="Гладиус" data-speed="190"><b>Гладиус</b><span>Скорость: 190</span></button>
+        </div>
+      </section>
+      <section class="faction"><h2>⚙ Металл</h2>
+        <div class="heroes">
+          <button class="hero" data-faction="metal" data-name="Терминус" data-speed="180"><b>Терминус</b><span>Скорость: 180</span></button>
+          <button class="hero" data-faction="metal" data-name="Страж" data-speed="165"><b>Страж</b><span>Скорость: 165</span></button>
+          <button class="hero" data-faction="metal" data-name="Ракета" data-speed="200"><b>Ракета</b><span>Скорость: 200</span></button>
+        </div>
+      </section>
+    </div>
+    <button id="start">Начать битву</button>
+  </div>
+</div>
+<script>
+const c=document.querySelector("#game"),x=c.getContext("2d");
+let W,H;function resize(){W=c.width=innerWidth*devicePixelRatio;H=c.height=innerHeight*devicePixelRatio;c.style.width=innerWidth+"px";c.style.height=innerHeight+"px"}resize();addEventListener("resize",resize);
+const input={keys:{},pointer:{x:W/2,y:H/2,down:false}};
+addEventListener("keydown",e=>input.keys[e.key.toLower]];
+addEventListener("keyup",e=>delete input.keys[e.key.toLower]);
+c.addEventListener("pointermove",e=>{input.pointer.x=e.clientX*devicePixelRatio;input.pointer.y=e.clientY*devicePixelRatio});
+c.addEventListener("pointerdown",e=>{input.pointer.down=true;input.pointer.x=e.clientX*devicePixelRatio;input.pointer.y=e.clientY*devicePixelRatio});
+c.addEventListener("pointerup",()=>input.pointer.down=false);
+let chosen={faction:"magic",name:"Искра",speed:210};
+document.querySelectorAll(".hero").forEach(h=>h.onclick=()=>{
+ document.querySelectorAll(".hero").forEach(a=>a.classList.remove("active"));h.classList.add("active");
+ chosen={faction:h.dataset.faction,name:h.dataset.name,speed:+h.dataset.speed};
+});
+let player,bullets,enemies,particles,craters,currency,wave,spawn,active,skills,last=0;
+const skillDefs=[
+ {name:"Прыжок",key:"Q",cd:4},
+ {name:"Бомбардировка",key:"E",cd:7},
+ {name:"Щит",key:"R",cd:9}
+];
+function reset(){
+ player={x:W/2,y:H/2,r:18*devicePixelRatio,hp:100,maxHp:100,shield:0,faction:chosen.faction,speed:chosen.speed*devicePixelRatio};
+ bullets=[];enemies=[];particles=[];craters=[];currency=120;wave=1;spawn=1;active=true;
+ skills=skillDefs.map(s=>({...s,time:0}));
+ document.querySelector("#select").style.display="none";makeHud();
+}
+function makeHud(){
+ document.querySelector("#bar").innerHTML=skills.map((s,i)=>`<button class="skill" data-i="${i}">${s.name}<small>${s.key}</small></button>`).join("");
+ document.querySelectorAll(".skill").forEach(b=>{b.onpointerdown=e=>{e.preventDefault();useSkill(+b.dataset.i)}});
+}
+function useSkill(i){
+ const s=skills[i];if(!active||s.time>0)return;
+ s.time=s.cd;
+ if(i===0){
+  const a=Math.atan2(input.pointer.y-player.y,input.pointer.x-player.x);
+  player.x=Math.max(player.r,Math.min(W-player.r,player.x+Math.cos(a)*180*devicePixelRatio));
+  player.y=Math.max(player.r,Math.min(H-player.r,player.y+Math.sin(a)*180*devicePixelRatio));
+  burst(player.x,player.y,chosen.faction==="magic"?"#72dcff":"#ffb45c",16);
+ }
+ if(i===1){
+  const radius=135*devicePixelRatio;
+  craters.push({x:input.pointer.x,y:input.pointer.y,r:radius,t:1.2});
+  setTimeout(()=>{if(!active)return;craters.push({x:input.pointer.x,y:input.pointer.y,r:radius,t:0});enemies=enemies.filter(e=>{const hit=Math.hypot(e.x-input.pointer.x,e.y-input.pointer.y)<radius;if(hit){burst(e.x,e.y,"#ff7b49",10);currency+=3}return !hit})},650);
+ }
+ if(i===2)player.shield=4;
+}
+addEventListener("keydown",e=>{const k=e.key.toUpperCase();if(k==="Q")useSkill(0);if(k==="E")useSkill(1);if(k==="R")useSkill(2)});
+document.querySelector("#start").onclick=reset;
+function spawnEnemy(){
+ const side=Math.random()<.5?0:1,a=Math.random()*H;
+ enemies.push({x:side?W+30*devicePixelRatio:-30*devicePixelRatio,y:a,r:(12+Math.random()*8)*devicePixelRatio,hp:1+Math.floor(wave/4),speed:(55+wave*6)*devicePixelRatio,boss:false});
+}
+function burst(a,b,color,n){for(let i=0;i<n;i++){let p=Math.random()*6.28,v=50+Math.random()*140*devicePixelRatio;particles.push({x:a,y:b,vx:Math.cos(p)*v,vy:Math.sin(p)*v,t:.3+Math.random()*.5,c:color})}}
+function update(dt){
+ if(!active||document.querySelector("#select").style.display!="none")return;
+ let dx=(input.keys.d||input.keys.ар?1:0)-(input.keys.a||input.keys.ф?1:0);
+ let dy=(input.keys.s||input.keys.ы?1:0)-(input.keys.w||input.keys.ц?1:0);
+ let l=Math.hypot(dx,dy)||1;player.x+=dx/l*player.speed*dt;player.y+=dy/l*player.speed*dt;
+ player.x=Math.max(player.r,Math.min(W-player.r,player.x));player.y=Math.max(player.r,Math.min(H-player.r,player.y));
+ if(input.pointer.down){
+  let a=Math.atan2(input.pointer.y-player.y,input.pointer.x-player.x);
+  if(!player.last||performance.now()-player.last>180){player.last=performance.now();bullets.push({x:player.x,y:player.y,vx:Math.cos(a)*650*devicePixelRatio,vy:Math.sin(a)*650*devicePixelRatio,t:1.5})}
+ }
+ spawn-=dt;if(spawn<0){spawnEnemy();spawn=Math.max(.28,1.15-wave*.07)}
+ for(let b of bullets){b.x+=b.vx*dt;b.y+=b.vy*dt;b.t-=dt}
+ bullets=bullets.filter(b=>b.t>0&&b.x>-20&&b.x<W+20&&b.y>-20&&b.y<H+20);
+ for(let e of enemies){let a=Math.atan2(player.y-e.y,player.x-e.x);e.x+=Math.cos(a)*e.speed*dt;e.y+=Math.sin(a)*e.speed*dt;if(Math.hypot(e.x-player.x,e.y-player.y)<e.r+player.r){if(player.shield<=0)player.hp-=12;else e.hp=0;burst(player.x,player.y,"#ff5d75",12);e.dead=true}}
+ for(let b of bullets)for(let e of enemies)if(!e.dead&&Math.hypot(b.x-e.x,b.y-e.y)<e.r+5*devicePixelRatio){e.hp--;b.t=0;burst(e.x,e.y,player.faction==="magic"?"#79eaff":"#ffc56b",6);if(e.hp<=0&&!e.dead){e.dead=true;currency+=10}}
+ enemies=enemies.filter(e=>!e.dead&&e.hp>0);
+ if(player.hp<=0)active=false;
+ player.shield=Math.max(0,player.shield-dt);
+ skills.forEach(s=>s.time=Math.max(0,s.time-dt));
+ craters.forEach(c=>c.t-=dt);craters=craters.filter(c=>c.t>-.2);
+ for(let p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.t-=dt}particles=particles.filter(p=>p.t>0);
+ if(currency>=wave*220){wave++;currency-=wave*220}
+ document.querySelector("#money").textContent="◆ "+currency;
+ document.querySelector("#wave").textContent=active?"Волна "+wave:"Поражение";
+ skills.forEach((s,i)=>{const b=document.querySelectorAll(".skill")[i];if(b){b.classList.toggle("cool",s.time>0);let sm=b.querySelector("small");sm.textContent=s.time>0?s.time.toFixed(1)+"с":s.key}})
+}
+function draw(){
+ x.clearRect(0,0,W,H);x.fillStyle="#101624";x.fillRect(0,0,W,H);
+ x.strokeStyle="rgba(130,160,200,.08)";
+ for(let i=0;i<W;i+=60*devicePixelRatio){x.beginPath();x.moveTo(i,0);x.lineTo(i,H);x.stroke()}
+ for(let i=0;i<H;i+=60*devicePixelRatio){x.beginPath();x.moveTo(0,i);x.lineTo(W,i);x.stroke()}
+ for(let c of craters){x.fillStyle=c.t>0?"rgba(255,115,60,.25)":"rgba(255,115,60,.65)";x.beginPath();x.arc(c.x,c.y,c.r*(c.t>0?.3:1),0,7);x.fill()}
+ for(let b of bullets){x.fillStyle=player.faction==="magic"?"#85efff":"#ffb24e";x.shadowBlur=12;x.shadowColor=x.fillStyle;x.beginPath();x.arc(b.x,b.y,5*devicePixelRatio,0,7);x.fill();x.shadowBlur=0}
+ for(let e of enemies){x.fillStyle="#8793a8";x.strokeStyle="#cfdaea";x.lineWidth=2*devicePixelRatio;x.beginPath();x.arc(e.x,e.y,e.r,0,7);x.fill();x.stroke();x.fillStyle="#252c38";x.fillRect(e.x-2*devicePixelRatio,e.y-5*devicePixelRatio,e.r+8*devicePixelRatio,10*devicePixelRatio)}
+ for(let p of particles){x.globalAlpha=Math.max(0,p.t/.8);x.fillStyle=p.c;x.beginPath();x.arc(p.x,p.y,4*devicePixelRatio,0,7);x.fill()}x.globalAlpha=1;
+ x.save();x.translate(player.x,player.y);let a=Math.atan2(input.pointer.y-player.y,input.pointer.x-player.x);x.rotate(a);
+ x.fillStyle=player.faction==="magic"?"#58d9ef":"#c76c43";x.shadowBlur=18*devicePixelRatio;x.shadowColor=x.fillStyle;x.beginPath();x.arc(0,0,player.r,0,7);x.fill();x.shadowBlur=0;x.fillStyle="#edfaff";x.fillRect(6*devicePixelRatio,-4*devicePixelRatio,24*devicePixelRatio,8*devicePixelRatio);x.restore();
+ if(player.shield>0){x.strokeStyle="#78aaff";x.lineWidth=4*devicePixelRatio;x.beginPath();x.arc(player.x,player.y,player.r+10*devicePixelRatio,0,7);x.stroke()}
+ x.fillStyle="#3b465b";x.fillRect(20*devicePixelRatio,innerHeight*devicePixelRatio-48*devicePixelRatio,200*devicePixelRatio,14*devicePixelRatio);x.fillStyle=player.hp>35?"#58d69b":"#ff6578";x.fillRect(20*devicePixelRatio,innerHeight*devicePixelRatio-48*devicePixelRatio,200*player.hp/player.maxHp*devicePixelRatio,14*devicePixelRatio);
+ if(!active){x.fillStyle="rgba(5,8,15,.75)";x.fillRect(0,0,W,H);x.fillStyle="#fff";x.textAlign="center";x.font=40*devicePixelRatio+"px system-ui";x.fillText("Поражение",W/2,H/2);x.font=20*devicePixelRatio+"px system-ui";x.fillText("Нажми Enter для новой попытки",W/2,H/2+50*devicePixelRatio);x.textAlign="left"}
+}
+addEventListener("keydown",e=>{if(e.key==="Enter"&&!active)reset()});
+function loop(t){let dt=Math.min((t-last)/1000||0,.033);last=t;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+</script>
+</body>
+</html>
